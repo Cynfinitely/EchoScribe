@@ -6,9 +6,11 @@ Standalone: it does not import backend/. Deploy guide: DEPLOY_FREE.md.
 """
 
 import logging
+import math
 import os
 import tempfile
 import time
+import wave
 from pathlib import Path
 from typing import Optional
 
@@ -63,6 +65,18 @@ def generate_srt(segments: list) -> str:
     return "\n".join(srt_lines)
 
 
+def media_duration(video_path, audio_path) -> float:
+    """Read the container duration, falling back to the decoded audio length."""
+    try:
+        duration = float(ffmpeg.probe(str(video_path))["format"]["duration"])
+        if math.isfinite(duration) and duration >= 0:
+            return duration
+    except (ffmpeg.Error, KeyError, TypeError, ValueError):
+        pass
+    with wave.open(str(audio_path), "rb") as audio:
+        return audio.getnframes() / audio.getframerate()
+
+
 def transcribe_video(video_path: Optional[str], model_choice: str, language: str):
     """
     Transcribe a video file using Whisper.
@@ -75,6 +89,9 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
     if model_choice not in MODELS:
         return "", "", "Please choose a valid model."
 
+    if language and language != "Auto-detect" and language not in whisper.tokenizer.LANGUAGES:
+        return "", "", "Unsupported transcription language."
+
     with tempfile.TemporaryDirectory() as work_dir:
         audio_path = str(Path(work_dir) / "audio.wav")
         try:
@@ -86,6 +103,7 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
             return "", "", "❌ Could not extract audio from this file. Check that it is a valid video."
 
         try:
+            duration = media_duration(video_path, audio_path)
             transcribe_options = {"fp16": False, "verbose": False}
             if language and language != "Auto-detect":
                 transcribe_options["language"] = language
@@ -97,7 +115,6 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
     text = result["text"].strip()
     segments = result.get("segments", [])
     detected_lang = result.get("language", "unknown")
-    duration = segments[-1]["end"] if segments else 0
     status = (
         f"✅ Transcription complete! Language: {detected_lang.upper()}, "
         f"Duration: {int(duration // 60)}m {int(duration % 60)}s"

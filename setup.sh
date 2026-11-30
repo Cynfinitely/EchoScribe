@@ -9,16 +9,11 @@ echo "🎬 EchoScribe - Quick Start Setup"
 echo "=================================="
 echo ""
 
-# Check Python version
-echo "Checking Python version..."
-if ! command -v python3 &> /dev/null; then
-    echo "❌ Python 3 is not installed. Please install Python 3.10 or higher."
+PYTHON="python3.12"
+if ! command -v "$PYTHON" >/dev/null; then
+    echo "Install Python 3.12 to run EchoScribe."
     exit 1
 fi
-
-PYTHON_VERSION=$(python3 --version | cut -d' ' -f2)
-echo "✅ Found Python $PYTHON_VERSION"
-echo ""
 
 # Check FFmpeg
 echo "Checking FFmpeg..."
@@ -37,7 +32,7 @@ echo ""
 # Create virtual environment
 echo "Creating virtual environment..."
 if [ ! -d "venv" ]; then
-    python3 -m venv venv
+    $PYTHON -m venv venv
     echo "✅ Virtual environment created"
 else
     echo "✅ Virtual environment already exists"
@@ -47,6 +42,7 @@ echo ""
 # Activate virtual environment
 echo "Activating virtual environment..."
 source venv/bin/activate
+python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || { echo "Recreate venv with Python 3.12."; exit 1; }
 
 # Install dependencies
 echo "Installing Python dependencies..."

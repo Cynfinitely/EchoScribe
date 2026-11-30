@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from whisper.tokenizer import LANGUAGES, TO_LANGUAGE_CODE
 
 from transcriber import AudioExtractionError, model_is_loaded, transcribe_video
 from utils import (
@@ -90,6 +91,11 @@ async def transcribe_upload(
 ) -> dict:
     filename = file.filename or ""
     _validate_model(model)
+    if language:
+        language = language.strip().lower()
+        language = TO_LANGUAGE_CODE.get(language, language)
+        if language not in LANGUAGES:
+            raise HTTPException(status_code=400, detail="Unsupported transcription language.")
 
     is_valid, error_message = validate_video_file(filename, 0)
     if not is_valid:

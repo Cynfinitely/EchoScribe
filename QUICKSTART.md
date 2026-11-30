@@ -4,7 +4,7 @@
 
 ### Prerequisites
 
-- Python 3.10+ installed
+- Python 3.12 installed
 - FFmpeg installed
 
 ### Setup Steps
@@ -25,7 +25,7 @@ Or manually:
 
 ```bash
 # Create virtual environment
-python -m venv venv
+python3.12 -m venv venv  # Windows: py -3.12 -m venv venv
 
 # Activate it
 source venv/bin/activate  # Linux/macOS
@@ -129,7 +129,7 @@ start http://localhost:8000/docs # Windows
 
 ```bash
 # Check Python
-python3 --version  # Should be 3.10+
+python3 --version  # Should be 3.12
 
 # Check FFmpeg
 ffmpeg -version

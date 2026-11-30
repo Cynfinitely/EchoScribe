@@ -3,17 +3,6 @@ const API_BASE_URL =
 
 const MAX_FILE_SIZE = 500 * 1024 * 1024;
 const VALID_EXTENSIONS = /\.(mp4|avi|mov|mkv|flv|wmv|webm|m4v|mpg|mpeg)$/i;
-const VALID_TYPES = [
-  'video/mp4',
-  'video/avi',
-  'video/quicktime',
-  'video/x-matroska',
-  'video/x-flv',
-  'video/x-ms-wmv',
-  'video/webm',
-  'video/mpeg',
-];
-
 let selectedFile = null;
 let transcriptionData = null;
 let transcribeController = null;
@@ -106,15 +95,15 @@ function handleFileSelect(event) {
   const file = event.target.files[0];
   if (!file) return;
 
-  if (!VALID_TYPES.includes(file.type) && !VALID_EXTENSIONS.test(file.name)) {
+  if (!VALID_EXTENSIONS.test(file.name)) {
+    resetApp(true);
     showInlineError('That file type is not supported. Choose a video file.');
-    fileInput.value = '';
     return;
   }
 
   if (file.size > MAX_FILE_SIZE) {
+    resetApp(true);
     showInlineError('File is larger than 500MB. Choose a smaller video.');
-    fileInput.value = '';
     return;
   }
 

@@ -11,7 +11,8 @@
     "audit:ci": "sh scripts/npm-audit-ci.sh",
     "check:ai-attribution": "node scripts/check-ai-attribution.mjs",
     "test:ai-attribution": "node --test scripts/check-ai-attribution.test.mjs",
-    "test:commitlint": "node --test scripts/commitlint-config.test.mjs"
+    "test:commitlint": "node --test scripts/commitlint-config.test.mjs",
+    "test": "node --test scripts/*.test.mjs && python3 -m unittest discover -s tests"
   },
   "lint-staged": {
     "*.{js,mjs,cjs}": [

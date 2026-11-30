@@ -1,4 +1,6 @@
 import logging
+import math
+import wave
 from pathlib import Path
 from typing import Optional
 
@@ -73,6 +75,18 @@ def extract_audio(video_path: Path, audio_path: Path) -> None:
         ) from e
 
 
+def media_duration(video_path, audio_path) -> float:
+    """Read the container duration, falling back to the decoded audio length."""
+    try:
+        duration = float(ffmpeg.probe(str(video_path))["format"]["duration"])
+        if math.isfinite(duration) and duration >= 0:
+            return duration
+    except (ffmpeg.Error, KeyError, TypeError, ValueError):
+        pass
+    with wave.open(str(audio_path), "rb") as audio:
+        return audio.getnframes() / audio.getframerate()
+
+
 def transcribe_video(video_path: Path, model_name: str = "base", language: Optional[str] = None) -> dict:
     """
     Transcribe video file using Whisper.
@@ -129,7 +143,7 @@ def transcribe_video(video_path: Path, model_name: str = "base", language: Optio
                     for segment in result.get("segments", [])
                 ],
                 "language": result.get("language", "unknown"),
-                "duration": result.get("segments", [{}])[-1].get("end", 0) if result.get("segments") else 0
+                "duration": media_duration(video_path, audio_path)
             }
     
     except Exception as e:
