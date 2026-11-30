@@ -179,7 +179,7 @@ open http://localhost:8000/docs
                    ↕
 ┌─────────────────────────────────────────┐
 │           BACKEND                       │
-│  Python 3.10+ + FastAPI                 │
+│  Python 3.12 + FastAPI                 │
 │  - OpenAI Whisper (AI model)            │
 │  - FFmpeg (audio extraction)            │
 │  - Async file handling                  │

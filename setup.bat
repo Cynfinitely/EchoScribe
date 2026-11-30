@@ -7,17 +7,7 @@ echo 🎬 EchoScribe - Quick Start Setup
 echo ==================================
 echo.
 
-REM Check Python
-echo Checking Python version...
-python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo ❌ Python 3 is not installed. Please install Python 3.10 or higher.
-    exit /b 1
-)
-
-for /f "tokens=2" %%i in ('python --version') do set PYTHON_VERSION=%%i
-echo ✅ Found Python %PYTHON_VERSION%
-echo.
+py -3.12 --version || (echo Install Python 3.12 first. & exit /b 1)
 
 REM Check FFmpeg
 echo Checking FFmpeg...
@@ -36,7 +26,7 @@ echo.
 REM Create virtual environment
 echo Creating virtual environment...
 if not exist "venv" (
-    python -m venv venv
+    py -3.12 -m venv venv || exit /b 1
     echo ✅ Virtual environment created
 ) else (
     echo ✅ Virtual environment already exists
@@ -45,12 +35,13 @@ echo.
 
 REM Activate virtual environment
 echo Activating virtual environment...
-call venv\Scripts\activate.bat
+call venv\Scripts\activate.bat || exit /b 1
+python -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))" || (echo Recreate venv with Python 3.12. & exit /b 1)
 
 REM Install dependencies
 echo Installing Python dependencies...
 python -m pip install --upgrade pip
-pip install -r backend\requirements.txt
+python -m pip install -r backend\requirements.txt || exit /b 1
 echo ✅ Dependencies installed
 echo.
 

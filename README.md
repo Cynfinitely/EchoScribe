@@ -19,7 +19,7 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 
 ### Local Development
 
-- Python 3.10 or higher
+- Python 3.12
 - FFmpeg
 - 1-10GB RAM (depending on model choice)
 
@@ -54,7 +54,7 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 
    ```bash
    cd EchoScribe
-   python -m venv venv
+   python3.12 -m venv venv  # Windows: py -3.12 -m venv venv
    source venv/bin/activate  # On Windows: venv\Scripts\activate
    pip install -r backend/requirements.txt
    ```
@@ -81,6 +81,16 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 2. **Access the application**
    - App: `http://localhost:8000`
    - API docs: `http://localhost:8000/docs`
+
+## Development checks
+
+Run `npm ci` and `npm test` for the offline checks. With the app running, install
+`playwright==1.65.2` and its Chromium browser, then run `python tests/browser_smoke.py`.
+It transcribes a synthetic 12-second video with trailing silence and checks the three downloads.
+
+The Python 3.12 dependency pins in `backend/constraints.txt` can be regenerated with
+`uv pip compile --universal --python-version 3.12` on a copy of `backend/requirements.txt`
+with its constraints line removed. The Docker image uses CPU PyTorch.
 
 ## 🎯 Usage
 
