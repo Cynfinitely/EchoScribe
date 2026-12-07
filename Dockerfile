@@ -15,11 +15,14 @@ COPY frontend/ /app/frontend/
 
 ENV PYTHONUNBUFFERED=1
 ENV WHISPER_MODEL=base
+ENV HOST=0.0.0.0
 ENV PORT=8000
 ENV PYTHONPATH=/app/backend
 
 WORKDIR /app/backend
 
+RUN useradd --create-home --uid 10001 echoscribe && mkdir -p /home/echoscribe/.cache/whisper && chown -R echoscribe:echoscribe /home/echoscribe/.cache
+USER echoscribe
 EXPOSE 8000
 
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "main.py"]

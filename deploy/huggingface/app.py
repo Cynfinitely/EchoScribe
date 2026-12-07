@@ -12,17 +12,23 @@ import tempfile
 import time
 import wave
 from pathlib import Path
-from typing import Optional
 
 import ffmpeg
 import gradio as gr
+import torch
 import whisper
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("echoscribe")
 
-MODELS = ["tiny", "base", "small", "medium", "large"]
-LANGUAGES = ["Auto-detect", "en", "es", "fr", "de", "it", "pt", "ru", "zh", "ja", "ko", "ar", "hi", "tr"]
+MODELS = [name.strip() for name in os.getenv("ALLOWED_MODELS", "tiny,base,small").split(",") if name.strip()]
+if not MODELS or set(MODELS).difference({"tiny", "base", "small", "medium", "large"}):
+    raise ValueError("ALLOWED_MODELS must contain supported Whisper model names")
+LANGUAGES = [("Auto-detect", "Auto-detect")] + sorted(
+    (name.title(), code) for code, name in whisper.tokenizer.LANGUAGES.items()
+)
+MEDIA_TYPES = [".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv", ".webm", ".m4v",
+               ".mpg", ".mpeg", ".mp3", ".wav", ".m4a", ".ogg"]
 
 # Gradio keeps uploads and the TXT/SRT downloads in its cache. Every 15 minutes,
 # delete cached files older than an hour so nothing outlives a session.
@@ -31,7 +37,10 @@ CACHE_MAX_AGE_SECONDS = 60 * 60
 DOWNLOAD_DIR = Path(tempfile.mkdtemp(prefix="echoscribe-downloads-"))
 
 # Load model (cached after first load)
-_model_name = os.getenv("WHISPER_MODEL", "base")
+DEFAULT_MODEL = os.getenv("WHISPER_MODEL", "base" if "base" in MODELS else MODELS[0])
+if DEFAULT_MODEL not in MODELS:
+    raise ValueError("WHISPER_MODEL must be included in ALLOWED_MODELS")
+_model_name = DEFAULT_MODEL
 logger.info("Loading Whisper model: %s", _model_name)
 _model = whisper.load_model(_model_name)
 
@@ -48,10 +57,10 @@ def get_model(name: str) -> whisper.Whisper:
 
 def format_timestamp(seconds: float) -> str:
     """Format seconds to HH:MM:SS,mmm for SRT format."""
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds % 60
-    return f"{hours:02d}:{minutes:02d}:{secs:06.3f}".replace(".", ",")
+    hours, remainder = divmod(round(seconds * 1000), 3600000)
+    minutes, remainder = divmod(remainder, 60000)
+    secs, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
 def generate_srt(segments: list) -> str:
@@ -77,7 +86,7 @@ def media_duration(video_path, audio_path) -> float:
         return audio.getnframes() / audio.getframerate()
 
 
-def transcribe_video(video_path: Optional[str], model_choice: str, language: str):
+def transcribe_video(video_path: str | None, model_choice: str, language: str):
     """
     Transcribe a video file using Whisper.
 
@@ -85,7 +94,7 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
         Tuple of (transcription_text, srt_content, status_message)
     """
     if video_path is None:
-        return "", "", "Please upload a video file."
+        return "", "", "Please upload a video or audio file."
     if model_choice not in MODELS:
         return "", "", "Please choose a valid model."
 
@@ -100,11 +109,11 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
             ffmpeg.run(stream, overwrite_output=True, capture_stdout=True, capture_stderr=True)
         except ffmpeg.Error as e:
             logger.error("FFmpeg error: %s", e.stderr.decode() if e.stderr else e)
-            return "", "", "❌ Could not extract audio from this file. Check that it is a valid video."
+            return "", "", "❌ Could not extract audio from this file. Check that it is a valid video or audio file."
 
         try:
             duration = media_duration(video_path, audio_path)
-            transcribe_options = {"fp16": False, "verbose": False}
+            transcribe_options = {"fp16": torch.cuda.is_available(), "verbose": False}
             if language and language != "Auto-detect":
                 transcribe_options["language"] = language
             result = get_model(model_choice).transcribe(audio_path, **transcribe_options)
@@ -115,14 +124,17 @@ def transcribe_video(video_path: Optional[str], model_choice: str, language: str
     text = result["text"].strip()
     segments = result.get("segments", [])
     detected_lang = result.get("language", "unknown")
+    hours, remainder = divmod(int(duration), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    time_text = (f"{hours}h " if hours else "") + f"{minutes}m {seconds}s"
     status = (
         f"✅ Transcription complete! Language: {detected_lang.upper()}, "
-        f"Duration: {int(duration // 60)}m {int(duration % 60)}s"
+        f"Duration: {time_text}"
     )
     return text, generate_srt(segments), status
 
 
-def save_download(content: str, suffix: str) -> Optional[str]:
+def save_download(content: str, suffix: str) -> str | None:
     """Write content to a file for gr.File, after deleting downloads older than
     CACHE_MAX_AGE_SECONDS. Gradio serves its own cached copy, which delete_cache sweeps."""
     if not content:
@@ -146,23 +158,23 @@ with gr.Blocks(
     gr.Markdown(
         """
         # 🎬 EchoScribe
-        ### Transform your videos into text using AI
+        ### Transcribe video and audio
 
-        Upload a video and get accurate transcriptions powered by OpenAI Whisper.
-        **No data is kept** - audio is deleted as soon as it is transcribed, and
-        uploads and downloads are deleted within an hour.
+        Upload video or audio and get accurate transcriptions powered by OpenAI Whisper.
+        Extracted audio is removed when processing ends. Cached uploads and downloads
+        are eligible for cleanup after an hour.
         """
     )
 
     with gr.Row(), gr.Column(scale=1):
-        video_input = gr.Video(label="Upload Video", include_audio=True)
+        video_input = gr.File(label="Upload video or audio", file_types=MEDIA_TYPES, type="filepath")
 
         with gr.Row():
             model_dropdown = gr.Dropdown(
                 choices=MODELS,
-                value="base",
+                value=DEFAULT_MODEL,
                 label="Model Quality",
-                info="base = balanced, large = best quality (slower)",
+                info="Larger models use more memory and take longer.",
             )
             language_dropdown = gr.Dropdown(
                 choices=LANGUAGES,
@@ -171,7 +183,7 @@ with gr.Blocks(
                 info="Leave as Auto-detect for best results",
             )
 
-        transcribe_btn = gr.Button("🎯 Transcribe Video", variant="primary", size="lg")
+        transcribe_btn = gr.Button("🎯 Transcribe", variant="primary", size="lg")
 
     status_output = gr.Markdown(label="Status")
 
@@ -197,9 +209,9 @@ with gr.Blocks(
         ---
         **Tips:**
         - 🚀 Use **base** model for fast, accurate results
-        - 🎯 Use **small** or **medium** for better accuracy
+        - 🎯 Use **small** for better accuracy
         - 🌍 Supports 99+ languages with auto-detection
-        - 🔒 Privacy-focused: files are deleted within an hour
+        - 🔒 Privacy-focused: files are deleted after an hour, during periodic cleanup
 
         *Powered by [OpenAI Whisper](https://github.com/openai/whisper)*
         """

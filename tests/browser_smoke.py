@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -52,6 +54,16 @@ def test_transcription() -> None:
                 assert "-->" in content and "water" in content.lower()
             else:
                 assert content == transcript
+        assert page.evaluate("formatTimestamp(0.3)") == "00:00.300"
+        assert page.evaluate("formatTimestamp(59.9996)") == "01:00.000"
+        with tempfile.TemporaryDirectory() as work:
+            audio = Path(work) / "sunny.mp3"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(CLIP), str(audio)], check=True)
+            page.locator("#newTranscriptionBtn").click()
+            file_input.set_input_files(audio)
+            submit.click()
+            expect(page.locator("#resultsSection")).to_be_visible(timeout=300_000)
+            expect(page.locator("#transcriptionContent")).to_contain_text("water")
         browser.close()
 
 
