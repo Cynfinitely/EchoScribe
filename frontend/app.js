@@ -2,7 +2,8 @@ const API_BASE_URL =
   window.location.protocol === 'file:' ? 'http://localhost:8000' : '';
 
 const MAX_FILE_SIZE = 500 * 1024 * 1024;
-const VALID_EXTENSIONS = /\.(mp4|avi|mov|mkv|flv|wmv|webm|m4v|mpg|mpeg)$/i;
+const VALID_EXTENSIONS =
+  /\.(mp4|avi|mov|mkv|flv|wmv|webm|m4v|mpg|mpeg|mp3|wav|m4a|ogg)$/i;
 let selectedFile = null;
 let transcriptionData = null;
 let transcribeController = null;
@@ -57,7 +58,7 @@ newTranscriptionBtn.addEventListener('click', () => resetApp(true));
 retryBtn.addEventListener('click', () => {
   showSection('upload');
   if (selectedFile) {
-    transcribeBtn.disabled = false;
+    transcribeBtn.disabled = !modelSelect.value;
   }
 });
 cancelBtn.addEventListener('click', cancelTranscription);
@@ -69,6 +70,7 @@ uploadArea.addEventListener('dragover', event => {
 });
 
 uploadArea.addEventListener('dragleave', () => {
+  if (uploadArea.contains(event.relatedTarget)) return;
   uploadArea.classList.remove('drag-over');
 });
 
@@ -97,7 +99,15 @@ function handleFileSelect(event) {
 
   if (!VALID_EXTENSIONS.test(file.name)) {
     resetApp(true);
-    showInlineError('That file type is not supported. Choose a video file.');
+    showInlineError(
+      'That file type is not supported. Choose a video or audio file.'
+    );
+    return;
+  }
+
+  if (file.size === 0) {
+    resetApp(true);
+    showInlineError('The selected file is empty.');
     return;
   }
 
@@ -110,7 +120,7 @@ function handleFileSelect(event) {
   clearInlineError();
   selectedFile = file;
   displaySelectedFile(file);
-  transcribeBtn.disabled = false;
+  transcribeBtn.disabled = !modelSelect.value;
 }
 
 function displaySelectedFile(file) {
@@ -245,26 +255,6 @@ function triggerDownload(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
-function formatSrtTimestamp(seconds) {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
-  const whole = Math.floor(secs);
-  const millis = Math.round((secs - whole) * 1000);
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(whole).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
-}
-
-function generateSrt(segments) {
-  return segments
-    .map((segment, index) => {
-      const start = formatSrtTimestamp(segment.start);
-      const end = formatSrtTimestamp(segment.end);
-      const text = (segment.text || '').trim();
-      return `${index + 1}\n${start} --> ${end}\n${text}\n`;
-    })
-    .join('\n');
-}
-
 function handleDownload(format) {
   if (!transcriptionData) return;
   const stem = downloadStem();
@@ -283,11 +273,7 @@ function handleDownload(format) {
     return;
   }
 
-  triggerDownload(
-    generateSrt(transcriptionData.segments || []),
-    `${stem}.srt`,
-    'application/x-subrip'
-  );
+  triggerDownload(transcriptionData.srt, `${stem}.srt`, 'application/x-subrip');
 }
 
 function showSection(section) {
@@ -318,7 +304,7 @@ function resetApp(clearFile) {
     selectedFile = null;
     fileInput.value = '';
     transcribeBtn.disabled = true;
-    uploadTitle.textContent = 'Drop your video here';
+    uploadTitle.textContent = 'Drop your video or audio here';
     uploadHint.textContent = 'or press Enter to browse';
   }
   transcriptionData = null;
@@ -341,9 +327,10 @@ function formatDuration(seconds) {
 }
 
 function formatTimestamp(seconds) {
-  const minutes = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const ms = Math.floor((seconds % 1) * 1000);
+  const total = Math.round(seconds * 1000);
+  const minutes = Math.floor(total / 60000);
+  const secs = Math.floor(total / 1000) % 60;
+  const ms = total % 1000;
   return `${minutes.toString().padStart(2, '0')}:${secs
     .toString()
     .padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
@@ -351,10 +338,18 @@ function formatTimestamp(seconds) {
 
 async function checkBackendConnection() {
   try {
-    const response = await fetch(`${API_BASE_URL}/health`);
+    const response = await fetch(`${API_BASE_URL}/models`);
     if (!response.ok) {
       throw new Error('unhealthy');
     }
+    const catalog = await response.json();
+    modelSelect.replaceChildren(
+      ...catalog.models.map(
+        model => new Option(model.name + ' — ' + model.description, model.name)
+      )
+    );
+    modelSelect.value = catalog.default;
+    transcribeBtn.disabled = !selectedFile || !modelSelect.value;
     statusBanner.classList.add('hidden');
   } catch (error) {
     statusBannerText.textContent =

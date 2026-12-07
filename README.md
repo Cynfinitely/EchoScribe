@@ -11,7 +11,7 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 - 🌍 **Multi-language**: Supports 99+ languages with automatic detection
 - ⚡ **Multiple Model Options**: Choose speed vs accuracy based on your needs
 - 📝 **Multiple Export Formats**: Download as TXT, SRT (subtitles), or JSON
-- **Privacy-Focused**: No permanent storage—files are deleted immediately after processing
+- **Privacy-Focused**: No permanent storage—temporary uploads and extracted audio are removed when the request ends
 - **Modern UI**: Drag-and-drop upload, progress, and TXT/SRT/JSON export
 - **Docker Ready**: Easy deployment with Docker support
 
@@ -84,7 +84,7 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 
 ## Development checks
 
-Run `npm ci` and `npm test` for the offline checks. With the app running, install
+Install the runtime and `requirements-dev.txt`, then run `npm ci` and `npm test` for the offline checks. With the app running, install
 `playwright==1.65.2` and its Chromium browser, then run `python tests/browser_smoke.py`.
 It transcribes a synthetic 12-second video with trailing silence and checks the three downloads.
 
@@ -94,8 +94,8 @@ with its constraints line removed. The Docker image uses CPU PyTorch.
 
 ## 🎯 Usage
 
-1. **Upload Video**: Drag and drop or click to select a video file (max 500MB)
-2. **Choose Model**: Select from tiny, base, small, medium, or large
+1. **Upload video or audio**: Drag and drop or click to select a video file (max 500MB)
+2. **Choose Model**: Select a model enabled on this server
 3. **Select Language** (Optional): Choose language or let Whisper auto-detect
 4. **Transcribe**: Click the transcribe button and wait for processing
 5. **Download**: Get your transcription as TXT, SRT, or JSON
@@ -122,6 +122,22 @@ Create a `.env` file in the project root:
 WHISPER_MODEL=base    # Default model (tiny, base, small, medium, large)
 PORT=8000             # Backend port
 ```
+
+Local starts listen on `127.0.0.1`. Set `HOST=0.0.0.0` to opt in to LAN access.
+The browser UI is served by the API. For local file-based UI testing only, add
+`null` to `CORS_ORIGINS`. Docker listens on all container interfaces, honors
+`PORT`, runs as a non-root user and persists models in the Compose whisper-cache volume.
+
+`ALLOWED_MODELS` defaults to `tiny,base,small`. Include the chosen
+`WHISPER_MODEL` in this list. `MAX_CONCURRENT_JOBS` defaults to 1 per process.
+Set `PRELOAD_MODEL=true` to load the default model before serving requests.
+`/health` includes the currently loaded model name. Cancel skips remaining
+processing stages when the server detects a disconnect. An inference already
+in progress finishes before its job slot is released.
+
+MP3, WAV, M4A and OGG audio uploads use the same workflow as videos.
+The FastAPI server removes temporary media at request completion. The hosted
+Gradio Space periodically expires cached uploads and downloads after one hour.
 
 ### File Size Limits
 
@@ -266,7 +282,7 @@ This project uses OpenAI's Whisper model, which is released under the MIT Licens
 - Processing time depends on video length and model size
 - Large models require significant RAM
 - First run downloads model weights (may take time)
-- No GPU acceleration by default (CPU only)
+- The Docker image uses CPU PyTorch. CUDA-enabled local installs use FP16 when available.
 
 ## 📞 Support
 

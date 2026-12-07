@@ -40,7 +40,7 @@
               role="button"
               tabindex="0"
               aria-controls="fileInput"
-              aria-label="Choose a video file to transcribe"
+              aria-label="Choose a video or audio file to transcribe"
             >
               <div class="upload-icon" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none">
@@ -63,17 +63,17 @@
                   <circle cx="18" cy="20" r="2.5" fill="currentColor" />
                 </svg>
               </div>
-              <h2 id="uploadTitle">Drop your video here</h2>
+              <h2 id="uploadTitle">Drop your video or audio here</h2>
               <p id="uploadHint">or press Enter to browse</p>
               <p class="file-info">
-                MP4, AVI, MOV, MKV, WebM and more · max 500MB
+                MP4, WebM, MP3, WAV, M4A, OGG and more · max 500MB
               </p>
               <input
                 type="file"
                 id="fileInput"
                 class="visually-hidden"
-                accept="video/*"
-                aria-label="Video file"
+                accept=".mp4,.avi,.mov,.mkv,.flv,.wmv,.webm,.m4v,.mpg,.mpeg,.mp3,.wav,.m4a,.ogg"
+                aria-label="Video or audio file"
               />
             </div>
 
@@ -82,15 +82,7 @@
             <div class="options">
               <div class="option-group">
                 <label for="modelSelect">Model quality</label>
-                <select id="modelSelect">
-                  <option value="tiny">Tiny — fastest, less accurate</option>
-                  <option value="base" selected>
-                    Base — balanced, recommended
-                  </option>
-                  <option value="small">Small — better accuracy</option>
-                  <option value="medium">Medium — high accuracy</option>
-                  <option value="large">Large — best accuracy, slowest</option>
-                </select>
+                <select id="modelSelect"></select>
               </div>
 
               <div class="option-group">
@@ -115,7 +107,7 @@
             </div>
 
             <button class="btn-primary" id="transcribeBtn" disabled>
-              Transcribe video
+              Transcribe
             </button>
           </section>
 

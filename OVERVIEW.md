@@ -253,7 +253,7 @@ SIZE LIMIT: 500MB (configurable)
 2. Process   → Audio extracted to temp file
 3. Transcribe → Model processes audio
 4. Return    → Results sent to browser
-5. DELETE    → All temp files removed immediately
+5. DELETE    → Request temp files removed at completion
 
 ⚡ IMPORTANT: No files are stored permanently!
 🔒 Your privacy is protected by design.

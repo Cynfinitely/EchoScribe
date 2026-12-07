@@ -1,2 +1,4 @@
 # Dev tooling (lint). Install: venv/bin/python3 -m pip install -r requirements-dev.txt
 ruff==0.17.1
+pytest==8.4.2
+httpx==0.28.1

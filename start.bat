@@ -17,6 +17,7 @@ if exist ".env" (
     echo Environment variables loaded
 )
 
+if "%HOST%"=="" set HOST=127.0.0.1
 if "%PORT%"=="" set PORT=8000
 
 echo App:            http://localhost:%PORT%

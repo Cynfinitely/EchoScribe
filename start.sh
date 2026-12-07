@@ -18,6 +18,7 @@ if [ -f ".env" ]; then
     echo "Environment variables loaded"
 fi
 
+export HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 
 echo "App:            http://localhost:${PORT}"

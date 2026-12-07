@@ -1,17 +1,24 @@
 import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from whisper.tokenizer import LANGUAGES, TO_LANGUAGE_CODE
 
-from transcriber import AudioExtractionError, model_is_loaded, transcribe_video
+from models import ALLOWED_MODELS, DEFAULT_MODEL, MODEL_DETAILS
+from transcriber import (
+    AudioExtractionError,
+    JobCancelled,
+    get_model,
+    loaded_model_name,
+    transcribe_video,
+)
+from upload_limit import UploadLimit
 from utils import (
     MAX_FILE_SIZE,
     generate_srt,
@@ -25,18 +32,32 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    capacity = int(os.getenv("MAX_CONCURRENT_JOBS", "1"))
+    if capacity < 1:
+        raise ValueError("MAX_CONCURRENT_JOBS must be positive")
+    app.state.jobs = asyncio.Semaphore(capacity)
+    if os.getenv("PRELOAD_MODEL", "false").lower() == "true":
+        await asyncio.to_thread(get_model, DEFAULT_MODEL)
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="EchoScribe",
     description="Video transcription service using OpenAI Whisper",
     version="1.1.0",
 )
 
-DEFAULT_CORS = "http://localhost:8000,http://127.0.0.1:8000,null"
+DEFAULT_CORS = "http://localhost:8000,http://127.0.0.1:8000"
 cors_origins = [
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS).split(",")
     if origin.strip()
 ]
+app.add_middleware(UploadLimit, limit=MAX_FILE_SIZE + 1024 * 1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -45,25 +66,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DEFAULT_MODEL = os.getenv("WHISPER_MODEL", "base")
-VALID_MODELS = ["tiny", "base", "small", "medium", "large"]
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 CHUNK_SIZE = 1024 * 1024
 
 
-class TranscriptionResponse(BaseModel):
-    text: str
+class SrtResponse(BaseModel):
+    srt: str
     language: str
     duration: float
-    segments: list[dict]
     model_used: str
 
 
+class Segment(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
+class TranscriptionResponse(SrtResponse):
+    text: str
+    segments: list[Segment]
+
+
 def _validate_model(model: str) -> None:
-    if model not in VALID_MODELS:
+    if model not in ALLOWED_MODELS:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid model name. Choose from: {', '.join(VALID_MODELS)}",
+            detail=f"Invalid model name. Choose from: {', '.join(ALLOWED_MODELS)}",
         )
 
 
@@ -77,7 +106,7 @@ async def _save_upload(file: UploadFile, destination: Path) -> int:
             total += len(chunk)
             if total > MAX_FILE_SIZE:
                 raise HTTPException(
-                    status_code=400,
+                    status_code=413,
                     detail=f"File size exceeds maximum limit of {MAX_FILE_SIZE / (1024 * 1024):.0f}MB",
                 )
             buffer.write(chunk)
@@ -85,9 +114,10 @@ async def _save_upload(file: UploadFile, destination: Path) -> int:
 
 
 async def transcribe_upload(
+    request: Request,
     file: UploadFile,
     model: str,
-    language: Optional[str],
+    language: str | None,
 ) -> dict:
     filename = file.filename or ""
     _validate_model(model)
@@ -95,27 +125,40 @@ async def transcribe_upload(
         language = language.strip().lower()
         language = TO_LANGUAGE_CODE.get(language, language)
         if language not in LANGUAGES:
-            raise HTTPException(status_code=400, detail="Unsupported transcription language.")
+            raise HTTPException(
+                status_code=400, detail="Unsupported transcription language."
+            )
 
-    is_valid, error_message = validate_video_file(filename, 0)
+    is_valid, error_message = validate_video_file(filename)
     if not is_valid:
         logger.warning("Invalid file: %s", error_message)
         raise HTTPException(status_code=400, detail=error_message)
 
     file_ext = Path(filename).suffix
     with temporary_file(suffix=file_ext) as temp_video_path:
-        logger.info("Saving uploaded file to %s", temp_video_path)
+        logger.debug("Saving uploaded file to %s", temp_video_path)
+        if await request.is_disconnected():
+            raise JobCancelled
         size = await _save_upload(file, temp_video_path)
         if size == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
-        logger.info("Starting transcription with model: %s", model)
-        result = await asyncio.to_thread(
-            transcribe_video,
-            temp_video_path,
-            model,
-            language,
-        )
+        loop = asyncio.get_running_loop()
+
+        def check_connected() -> None:
+            disconnected = asyncio.run_coroutine_threadsafe(
+                request.is_disconnected(), loop
+            )
+            if disconnected.result():
+                raise JobCancelled
+
+        async with request.app.state.jobs:
+            if await request.is_disconnected():
+                raise JobCancelled
+            result = await asyncio.to_thread(
+                transcribe_video, temp_video_path, model, language, check_connected
+            )
+        result["srt"] = generate_srt(result["segments"])
         result["model_used"] = model
         logger.info("Transcription successful: %s characters", len(result["text"]))
         return result
@@ -126,16 +169,18 @@ async def api_info():
     return {
         "service": "EchoScribe",
         "status": "running",
-        "version": "1.1.0",
+        "version": app.version,
         "description": "Video transcription service using OpenAI Whisper",
     }
 
 
 @app.get("/health")
 async def health_check():
+    name = loaded_model_name()
     return {
         "status": "healthy",
-        "model_loaded": model_is_loaded(),
+        "model_loaded": name is not None,
+        "model_name": name,
     }
 
 
@@ -143,30 +188,35 @@ async def health_check():
 async def list_models():
     return {
         "models": [
-            {"name": "tiny", "description": "Fastest, least accurate (~1GB RAM)", "size": "39M"},
-            {"name": "base", "description": "Good balance (default)", "size": "74M"},
-            {"name": "small", "description": "Better accuracy", "size": "244M"},
-            {"name": "medium", "description": "High accuracy", "size": "769M"},
-            {"name": "large", "description": "Best accuracy, slowest", "size": "1550M"},
+            {
+                "name": name,
+                "description": MODEL_DETAILS[name][0],
+                "size": MODEL_DETAILS[name][1],
+            }
+            for name in ALLOWED_MODELS
         ],
         "default": DEFAULT_MODEL,
     }
 
 
-@app.post("/transcribe", response_model=TranscriptionResponse)
-async def transcribe(
-    file: UploadFile = File(..., description="Video file to transcribe"),
+async def process_upload(
+    request: Request,
+    file: UploadFile = File(..., description="Video or audio file to transcribe"),
     model: str = Form(default=DEFAULT_MODEL, description="Whisper model to use"),
-    language: Optional[str] = Form(default=None, description="Language code (optional)"),
+    language: str | None = Form(default=None, description="Language code (optional)"),
 ):
     """Transcribe a video file to text with timestamped segments."""
-    logger.info("Received transcription request: file=%s, model=%s", file.filename, model)
+    logger.info(
+        "Received transcription request: file=%s, model=%s", file.filename, model
+    )
     try:
-        result = await transcribe_upload(file, model, language)
-        return JSONResponse(content=result)
+        return await transcribe_upload(request, file, model, language)
+    except JobCancelled as e:
+        raise HTTPException(status_code=499, detail="Client disconnected") from e
     except HTTPException:
         raise
     except AudioExtractionError as e:
+        logger.exception("Could not decode media")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
         logger.exception("Transcription error")
@@ -177,35 +227,14 @@ async def transcribe(
         await file.close()
 
 
-@app.post("/transcribe/srt")
-async def transcribe_to_srt(
-    file: UploadFile = File(..., description="Video file to transcribe"),
-    model: str = Form(default=DEFAULT_MODEL, description="Whisper model to use"),
-    language: Optional[str] = Form(default=None, description="Language code (optional)"),
-):
-    """Transcribe a video file and return SRT subtitle format."""
-    logger.info("Received SRT transcription request: file=%s, model=%s", file.filename, model)
-    try:
-        result = await transcribe_upload(file, model, language)
-        return JSONResponse(
-            content={
-                "srt": generate_srt(result["segments"]),
-                "language": result["language"],
-                "duration": result["duration"],
-                "model_used": result["model_used"],
-            }
-        )
-    except HTTPException:
-        raise
-    except AudioExtractionError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    except Exception as e:
-        logger.exception("SRT transcription error")
-        raise HTTPException(
-            status_code=500, detail="Transcription failed. Please try again."
-        ) from e
-    finally:
-        await file.close()
+@app.post("/transcribe", response_model=TranscriptionResponse)
+async def transcribe(result: dict = Depends(process_upload)):
+    return result
+
+
+@app.post("/transcribe/srt", response_model=SrtResponse)
+async def transcribe_to_srt(result: dict = Depends(process_upload)):
+    return result
 
 
 if FRONTEND_DIR.exists():
@@ -222,5 +251,5 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.getenv("PORT", "8000"))
-    host = os.getenv("HOST", "0.0.0.0")
+    host = os.getenv("HOST", "127.0.0.1")
     uvicorn.run(app, host=host, port=port)
