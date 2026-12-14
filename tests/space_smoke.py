@@ -52,6 +52,13 @@ def smoke():
                 "Restart should expire old exports before any new download"
             )
             client = Client(url, download_files=work)
+            rejected = client.predict(
+                handle_file(str(CLIP)), "tiny", "yue", api_name="/process_video"
+            )
+            assert (
+                "Unsupported transcription language for the tiny model" in rejected[2]
+            )
+            assert rejected[3:] == (None, None, None)
             text, srt, status, txt_file, srt_file, json_file = client.predict(
                 handle_file(str(CLIP)), "tiny", "Auto-detect", api_name="/process_video"
             )

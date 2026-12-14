@@ -262,6 +262,9 @@ with gr.Blocks(
             )
             language_dropdown = gr.Dropdown(
                 choices=language_choices(DEFAULT_MODEL),
+                # Direct API calls can select a different model in the same request.
+                # Validate the pair in transcribe_video, independent of UI state.
+                allow_custom_value=True,
                 value="Auto-detect",
                 label="Language",
                 info="Leave as Auto-detect for best results",
@@ -272,7 +275,7 @@ with gr.Blocks(
             value = (
                 current if current in {code for _, code in choices} else "Auto-detect"
             )
-            return gr.Dropdown(choices=choices, value=value)
+            return gr.Dropdown(choices=choices, value=value, allow_custom_value=True)
 
         model_dropdown.change(
             update_languages, [model_dropdown, language_dropdown], language_dropdown
