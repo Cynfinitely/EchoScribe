@@ -144,11 +144,7 @@ async function handleTranscribe() {
 
   transcribeController = new AbortController();
   showSection('processing');
-  processingStatus.textContent = 'Uploading…';
-  const transcribeLabel = `Transcribing with ${modelSelect.value} model…`;
-  const statusTimer = window.setTimeout(() => {
-    processingStatus.textContent = transcribeLabel;
-  }, 600);
+  processingStatus.textContent = 'Processing your file…';
 
   try {
     const response = await fetch(`${API_BASE_URL}/transcribe`, {
@@ -156,8 +152,6 @@ async function handleTranscribe() {
       body: buildFormData(),
       signal: transcribeController.signal,
     });
-    window.clearTimeout(statusTimer);
-    processingStatus.textContent = transcribeLabel;
 
     if (!response.ok) {
       let detail = 'Transcription failed';
@@ -180,7 +174,6 @@ async function handleTranscribe() {
     console.error('Transcription error:', error);
     showError(error.message || 'Failed to transcribe video. Please try again.');
   } finally {
-    window.clearTimeout(statusTimer);
     transcribeController = null;
   }
 }
@@ -348,7 +341,28 @@ async function checkBackendConnection() {
         model => new Option(model.name + ' — ' + model.description, model.name)
       )
     );
+    function updateLanguages() {
+      const current = languageSelect.value;
+      const model = catalog.models.find(
+        item => item.name === modelSelect.value
+      );
+      const languages = Object.entries(model.languages).sort((a, b) =>
+        a[1].localeCompare(b[1])
+      );
+      languageSelect.replaceChildren(
+        new Option('Auto-detect', ''),
+        ...languages.map(
+          ([code, name]) =>
+            new Option(name[0].toUpperCase() + name.slice(1), code)
+        )
+      );
+      languageSelect.value = Object.hasOwn(model.languages, current)
+        ? current
+        : '';
+    }
     modelSelect.value = catalog.default;
+    modelSelect.onchange = updateLanguages;
+    updateLanguages();
     transcribeBtn.disabled = !selectedFile || !modelSelect.value;
     statusBanner.classList.add('hidden');
   } catch (error) {

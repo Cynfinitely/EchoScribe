@@ -33,6 +33,22 @@ def test_transcription() -> None:
 
         file_input.set_input_files(CLIP)
         page.locator("#modelSelect").select_option("tiny")
+        language = page.locator("#languageSelect")
+        language.select_option("fi")
+        assert page.evaluate("buildFormData().get('language')") == "fi"
+        assert language.locator('option[value="yue"]').count() == 0
+        language.select_option("")
+        # A pending response may represent either a slow upload or a queued job.
+        held = []
+        page.route("**/transcribe", lambda route: held.append(route))
+        submit.click()
+        page.wait_for_timeout(800)
+        expect(page.locator("#processingStatus")).to_have_text("Processing your file…")
+        page.locator("#cancelBtn").click()
+        expect(page.locator("#uploadSection")).to_be_visible()
+        assert held
+        held[0].abort()
+        page.unroute("**/transcribe")
         submit.click()
         expect(page.locator("#resultsSection")).to_be_visible(timeout=300_000)
         transcript = page.locator("#transcriptionContent").inner_text()
