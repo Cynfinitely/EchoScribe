@@ -45,7 +45,7 @@ This guide shows you how to deploy EchoScribe so anyone on the internet can use 
 3. Upload these files from `deploy/huggingface/` in your EchoScribe folder:
    - `app.py` (the Gradio version of EchoScribe)
    - `requirements.txt`
-4. Open the Space's `README.md` and set `sdk_version: 6.30.0` in its front matter, matching `gradio` in `requirements.txt`
+4. Open the Space's `README.md` and set `sdk_version: 6.33.0` in its front matter, matching `gradio` in `requirements.txt`
 
 **Option B: Via Git (Recommended)**
 
@@ -57,7 +57,7 @@ cd echoscribe
 # Copy the files
 cp /path/to/EchoScribe/deploy/huggingface/app.py .
 cp /path/to/EchoScribe/deploy/huggingface/requirements.txt .
-# In README.md front matter, set: sdk_version: 6.30.0
+# In README.md front matter, set: sdk_version: 6.33.0
 
 # Push to Hugging Face
 git add .
@@ -94,7 +94,7 @@ The Gradio-based UI, in `deploy/huggingface/app.py`. It is standalone and does n
 ### `requirements.txt`
 
 ```
-gradio==6.30.0
+gradio==6.33.0
 openai-whisper==20250625
 ffmpeg-python==0.2.0
 ```
@@ -180,7 +180,7 @@ Similar to Hugging Face but less ML-focused:
 1. [ ] Create Hugging Face account
 2. [ ] Create new Space (Gradio SDK, CPU basic)
 3. [ ] Upload `app.py`
-4. [ ] Upload `requirements.txt` and set `sdk_version: 6.30.0` in the Space README
+4. [ ] Upload `requirements.txt` and set `sdk_version: 6.33.0` in the Space README
 5. [ ] Wait for build to complete
 6. [ ] Test the app
 7. [ ] Share the URL!

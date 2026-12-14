@@ -96,6 +96,11 @@ def _validate_model(model: str) -> None:
         )
 
 
+def model_languages(model: str) -> dict[str, str]:
+    # The "large" alias uses large-v3. Earlier tokenizers lack Cantonese.
+    return {code: name for code, name in LANGUAGES.items() if code != "yue" or model == "large"}
+
+
 async def _save_upload(file: UploadFile, destination: Path) -> int:
     total = 0
     with destination.open("wb") as buffer:
@@ -124,9 +129,9 @@ async def transcribe_upload(
     if language:
         language = language.strip().lower()
         language = TO_LANGUAGE_CODE.get(language, language)
-        if language not in LANGUAGES:
+        if language not in model_languages(model):
             raise HTTPException(
-                status_code=400, detail="Unsupported transcription language."
+                status_code=400, detail=f"Unsupported transcription language for the {model} model."
             )
 
     is_valid, error_message = validate_video_file(filename)
@@ -192,6 +197,7 @@ async def list_models():
                 "name": name,
                 "description": MODEL_DETAILS[name][0],
                 "size": MODEL_DETAILS[name][1],
+                "languages": model_languages(name),
             }
             for name in ALLOWED_MODELS
         ],

@@ -5,36 +5,103 @@ Hugging Face Spaces Deployment (Gradio UI)
 Standalone: it does not import backend/. Deploy guide: DEPLOY_FREE.md.
 """
 
+import json
 import logging
 import math
 import os
+import stat
 import tempfile
 import time
 import wave
 from pathlib import Path
+from threading import Thread
 
 import ffmpeg
 import gradio as gr
 import torch
 import whisper
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger("echoscribe")
 
-MODELS = [name.strip() for name in os.getenv("ALLOWED_MODELS", "tiny,base,small").split(",") if name.strip()]
+MODELS = [
+    name.strip()
+    for name in os.getenv("ALLOWED_MODELS", "tiny,base,small").split(",")
+    if name.strip()
+]
 if not MODELS or set(MODELS).difference({"tiny", "base", "small", "medium", "large"}):
     raise ValueError("ALLOWED_MODELS must contain supported Whisper model names")
-LANGUAGES = [("Auto-detect", "Auto-detect")] + sorted(
-    (name.title(), code) for code, name in whisper.tokenizer.LANGUAGES.items()
-)
-MEDIA_TYPES = [".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv", ".webm", ".m4v",
-               ".mpg", ".mpeg", ".mp3", ".wav", ".m4a", ".ogg"]
+
+
+def language_choices(model: str):
+    return [("Auto-detect", "Auto-detect")] + sorted(
+        (name.title(), code)
+        for code, name in whisper.tokenizer.LANGUAGES.items()
+        if code != "yue" or model == "large"
+    )
+
+
+MEDIA_TYPES = [
+    ".mp4",
+    ".avi",
+    ".mov",
+    ".mkv",
+    ".flv",
+    ".wmv",
+    ".webm",
+    ".m4v",
+    ".mpg",
+    ".mpeg",
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".ogg",
+]
 
 # Gradio keeps uploads and the TXT/SRT downloads in its cache. Every 15 minutes,
 # delete cached files older than an hour so nothing outlives a session.
 CACHE_SWEEP_SECONDS = 15 * 60
 CACHE_MAX_AGE_SECONDS = 60 * 60
-DOWNLOAD_DIR = Path(tempfile.mkdtemp(prefix="echoscribe-downloads-"))
+DOWNLOAD_DIR = Path(gr.utils.get_upload_folder()) / "echoscribe-exports"
+DOWNLOAD_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def expire_downloads(directory: Path, now: float) -> None:
+    for path in directory.glob("tmp*"):
+        try:
+            if (
+                path.suffix in {".txt", ".srt", ".json"}
+                and path.stat().st_mtime <= now - CACHE_MAX_AGE_SECONDS
+            ):
+                path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            continue
+
+
+def sweep_downloads() -> None:
+    # The fixed directory also covers exports left by an earlier process.
+    while True:
+        try:
+            now = time.time()
+            expire_downloads(DOWNLOAD_DIR, now)
+            # Migrate staging files created by the previous Linux Space release.
+            if hasattr(os, "getuid"):
+                for legacy in Path(tempfile.gettempdir()).glob(
+                    "echoscribe-downloads-*"
+                ):
+                    info = legacy.lstat()
+                    if (
+                        stat.S_ISDIR(info.st_mode)
+                        and info.st_uid == os.getuid()
+                        and stat.S_IMODE(info.st_mode) == 0o700
+                    ):
+                        expire_downloads(legacy, now)
+        except OSError:
+            logger.exception("Could not expire transcript exports")
+        time.sleep(CACHE_SWEEP_SECONDS)
+
 
 # Load model (cached after first load)
 DEFAULT_MODEL = os.getenv("WHISPER_MODEL", "base" if "base" in MODELS else MODELS[0])
@@ -91,35 +158,48 @@ def transcribe_video(video_path: str | None, model_choice: str, language: str):
     Transcribe a video file using Whisper.
 
     Returns:
-        Tuple of (transcription_text, srt_content, status_message)
+        Transcript data and a user-facing status message
     """
     if video_path is None:
-        return "", "", "Please upload a video or audio file."
+        return None, "Please upload a video or audio file."
     if model_choice not in MODELS:
-        return "", "", "Please choose a valid model."
+        return None, "Please choose a valid model."
 
-    if language and language != "Auto-detect" and language not in whisper.tokenizer.LANGUAGES:
-        return "", "", "Unsupported transcription language."
+    if (
+        language
+        and language != "Auto-detect"
+        and language not in {code for _, code in language_choices(model_choice)}
+    ):
+        return None, f"Unsupported transcription language for the {model_choice} model."
 
     with tempfile.TemporaryDirectory() as work_dir:
         audio_path = str(Path(work_dir) / "audio.wav")
         try:
             stream = ffmpeg.input(video_path)
-            stream = ffmpeg.output(stream, audio_path, acodec="pcm_s16le", ac=1, ar="16k")
-            ffmpeg.run(stream, overwrite_output=True, capture_stdout=True, capture_stderr=True)
+            stream = ffmpeg.output(
+                stream, audio_path, acodec="pcm_s16le", ac=1, ar="16k"
+            )
+            ffmpeg.run(
+                stream, overwrite_output=True, capture_stdout=True, capture_stderr=True
+            )
         except ffmpeg.Error as e:
             logger.error("FFmpeg error: %s", e.stderr.decode() if e.stderr else e)
-            return "", "", "❌ Could not extract audio from this file. Check that it is a valid video or audio file."
+            return (
+                None,
+                "❌ Could not extract audio from this file. Check that it is a valid video or audio file.",
+            )
 
         try:
             duration = media_duration(video_path, audio_path)
             transcribe_options = {"fp16": torch.cuda.is_available(), "verbose": False}
             if language and language != "Auto-detect":
                 transcribe_options["language"] = language
-            result = get_model(model_choice).transcribe(audio_path, **transcribe_options)
+            result = get_model(model_choice).transcribe(
+                audio_path, **transcribe_options
+            )
         except Exception:
             logger.exception("Transcription failed")
-            return "", "", "❌ Transcription failed. Please try again."
+            return None, "❌ Transcription failed. Please try again."
 
     text = result["text"].strip()
     segments = result.get("segments", [])
@@ -131,18 +211,20 @@ def transcribe_video(video_path: str | None, model_choice: str, language: str):
         f"✅ Transcription complete! Language: {detected_lang.upper()}, "
         f"Duration: {time_text}"
     )
-    return text, generate_srt(segments), status
+    return {
+        "text": text,
+        "segments": [
+            {key: item[key] for key in ("start", "end", "text")} for item in segments
+        ],
+        "srt": generate_srt(segments),
+        "duration": duration,
+        "language": detected_lang,
+        "model_used": model_choice,
+    }, status
 
 
 def save_download(content: str, suffix: str) -> str | None:
-    """Write content to a file for gr.File, after deleting downloads older than
-    CACHE_MAX_AGE_SECONDS. Gradio serves its own cached copy, which delete_cache sweeps."""
-    if not content:
-        return None
-    cutoff = time.time() - CACHE_MAX_AGE_SECONDS
-    for old in DOWNLOAD_DIR.iterdir():
-        if old.stat().st_mtime < cutoff:
-            old.unlink(missing_ok=True)
+    """Stage an export for Gradio; the idle sweeper expires the source copy."""
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=suffix, dir=DOWNLOAD_DIR, delete=False, encoding="utf-8"
     ) as f:
@@ -167,7 +249,9 @@ with gr.Blocks(
     )
 
     with gr.Row(), gr.Column(scale=1):
-        video_input = gr.File(label="Upload video or audio", file_types=MEDIA_TYPES, type="filepath")
+        video_input = gr.File(
+            label="Upload video or audio", file_types=MEDIA_TYPES, type="filepath"
+        )
 
         with gr.Row():
             model_dropdown = gr.Dropdown(
@@ -177,12 +261,22 @@ with gr.Blocks(
                 info="Larger models use more memory and take longer.",
             )
             language_dropdown = gr.Dropdown(
-                choices=LANGUAGES,
+                choices=language_choices(DEFAULT_MODEL),
                 value="Auto-detect",
                 label="Language",
                 info="Leave as Auto-detect for best results",
             )
 
+        def update_languages(model, current):
+            choices = language_choices(model)
+            value = (
+                current if current in {code for _, code in choices} else "Auto-detect"
+            )
+            return gr.Dropdown(choices=choices, value=value)
+
+        model_dropdown.change(
+            update_languages, [model_dropdown, language_dropdown], language_dropdown
+        )
         transcribe_btn = gr.Button("🎯 Transcribe", variant="primary", size="lg")
 
     status_output = gr.Markdown(label="Status")
@@ -204,6 +298,9 @@ with gr.Blocks(
             )
             srt_download = gr.File(label="Download SRT")
 
+        with gr.TabItem("JSON"):
+            json_download = gr.File(label="Download JSON")
+
     gr.Markdown(
         """
         ---
@@ -218,15 +315,32 @@ with gr.Blocks(
     )
 
     def process_video(video, model_choice, language):
-        text, srt, status = transcribe_video(video, model_choice, language)
-        return text, srt, status, save_download(text, ".txt"), save_download(srt, ".srt")
+        data, status = transcribe_video(video, model_choice, language)
+        if data is None:
+            return "", "", status, None, None, None
+        return (
+            data["text"],
+            data["srt"],
+            status,
+            save_download(data["text"], ".txt"),
+            save_download(data["srt"], ".srt"),
+            save_download(json.dumps(data, ensure_ascii=False), ".json"),
+        )
 
     transcribe_btn.click(
         fn=process_video,
         inputs=[video_input, model_dropdown, language_dropdown],
-        outputs=[text_output, srt_output, status_output, txt_download, srt_download],
+        outputs=[
+            text_output,
+            srt_output,
+            status_output,
+            txt_download,
+            srt_download,
+            json_download,
+        ],
     )
 
 
 if __name__ == "__main__":
+    Thread(target=sweep_downloads, daemon=True, name="expire-transcripts").start()
     demo.launch()

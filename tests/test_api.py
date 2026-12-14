@@ -161,3 +161,15 @@ def test_parallel_model_loading(monkeypatch):
         first, second = pool.map(transcriber.get_model, ["tiny", "tiny"])
     assert first is second
     load.assert_called_once_with("tiny")
+
+
+def test_model_language_validation(client, monkeypatch):
+    worker = Mock(side_effect=result)
+    monkeypatch.setattr(main, "transcribe_video", worker)
+    response = upload(client, model="tiny", language="yue")
+    assert response.status_code == 400 and "tiny" in response.json()["detail"]
+    worker.assert_not_called()
+    for language in ("fi", "en"):
+        assert upload(client, model="tiny", language=language).status_code == 200
+        assert worker.call_args.args[2] == language
+    assert "yue" in main.model_languages("large")

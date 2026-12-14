@@ -107,31 +107,37 @@ jobs:
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   python-audit:
-    # Reports known vulnerabilities in the app's and the Hugging Face Space's
-    # requirements as a warning and
-    # in the job summary. Not blocking yet: the pinned FastAPI/Starlette and
-    # Whisper's torch have open advisories whose fixes need Python 3.10+.
-    # TODO(2026-12-31): fix them, then make this job fail on findings.
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: backend
+            requirements: backend/requirements.txt
+          - scope: space
+            requirements: deploy/huggingface/requirements.txt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pip-audit
-      # openai-whisper's sdist can't be resolved in pip-audit's isolated build,
-      # so it (and its torch chain) is left out of this audit.
-      - name: Audit Python dependencies
+      - run: pip install uv==0.13.15 pip-audit==2.10.1
+      - name: Resolve and audit the complete Linux runtime
         run: |
-          for req in backend/requirements.txt deploy/huggingface/requirements.txt; do
-            grep -v '^openai-whisper' "$req" > "$(dirname "$req")/requirements-audit.txt"
-            echo "### $req" >> "$GITHUB_STEP_SUMMARY"
-            if pip-audit -r "$(dirname "$req")/requirements-audit.txt" -f markdown -o /tmp/audit.md; then
-              echo "No known vulnerabilities (openai-whisper/torch not audited)." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::warning title=Python dependency audit::Known vulnerabilities in $req. See the job summary."
-              cat /tmp/audit.md >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
+          uv pip compile --no-header --no-annotate --python-version 3.12 ${{ matrix.requirements }} -o /tmp/resolved.txt
+          status=0
+          pip-audit --strict --disable-pip --no-deps -r /tmp/resolved.txt -f json -o /tmp/audit.json || status=$?
+          python scripts/check-python-audit.py ${{ matrix.scope }} /tmp/resolved.txt /tmp/audit.json "$status"
+
+  space-transcription:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+      - run: pip install -r deploy/huggingface/requirements.txt
+      - run: python tests/space_smoke.py
