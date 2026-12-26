@@ -10,9 +10,9 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 - 🤖 **Powered by Whisper**: Uses OpenAI's state-of-the-art speech recognition
 - 🌍 **Multi-language**: Supports 99+ languages with automatic detection
 - ⚡ **Multiple Model Options**: Choose speed vs accuracy based on your needs
-- 📝 **Multiple Export Formats**: Download as TXT, SRT (subtitles), or JSON
+- 📝 **Multiple Export Formats**: Download as TXT, SRT, WebVTT, or JSON
 - **Privacy-Focused**: No permanent storage—temporary uploads and extracted audio are removed when the request ends
-- **Modern UI**: Drag-and-drop upload, progress, and TXT/SRT/JSON export
+- **Modern UI**: Drag-and-drop upload, progress, and TXT/SRT/WebVTT/JSON export
 - **Docker Ready**: Easy deployment with Docker support
 
 ## 📋 Requirements
@@ -86,7 +86,7 @@ EchoScribe is a web-based video transcription tool powered by OpenAI's open-sour
 
 Install the runtime and `requirements-dev.txt`, then run `npm ci` and `npm test` for the offline checks. With the app running, install
 `playwright==1.65.2` and its Chromium browser, then run `python tests/browser_smoke.py`.
-It transcribes a synthetic 12-second video with trailing silence and checks the three downloads.
+It transcribes a synthetic 12-second video with trailing silence and checks all four downloads.
 
 The Python 3.12 dependency pins in `backend/constraints.txt` can be regenerated with
 `uv pip compile --universal --python-version 3.12` on a copy of `backend/requirements.txt`
@@ -98,7 +98,8 @@ with its constraints line removed. The Docker image uses CPU PyTorch.
 2. **Choose Model**: Select a model enabled on this server
 3. **Select Language** (Optional): Choose language or let Whisper auto-detect
 4. **Transcribe**: Click the transcribe button and wait for processing
-5. **Download**: Get your transcription as TXT, SRT, or JSON
+5. **Review** in the self-hosted browser app. Open the timestamped segments, select a timestamp to play the local recording, and edit text as needed. Undo all edits restores the original transcript. Edits stay in the tab.
+6. **Download** the current transcription as TXT, SRT, WebVTT, or JSON.
 
 ## 🔧 Configuration
 

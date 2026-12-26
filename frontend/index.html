@@ -105,12 +105,12 @@
             aria-busy="true"
           >
             <div class="spinner" aria-hidden="true"></div>
-            <h2>Processing your video</h2>
+            <h2>Processing your file</h2>
             <p id="processingStatus">Processing your file…</p>
             <p class="processing-note">
-              Time depends on video length and model. You can cancel and return
-              to the upload screen; a job already running on the server may
-              still finish.
+              Time depends on recording length and model. You can cancel and
+              return to the upload screen; a job already running on the server
+              may still finish.
             </p>
             <button type="button" class="btn-secondary" id="cancelBtn">
               Cancel
@@ -156,6 +156,9 @@
             <div class="download-options">
               <h3>Download</h3>
               <div class="download-buttons">
+                <button class="btn-download" id="downloadVttBtn" type="button">
+                  Download VTT
+                </button>
                 <button class="btn-download" id="downloadTxtBtn" type="button">
                   Download TXT
                 </button>
@@ -169,7 +172,22 @@
             </div>
 
             <details class="segments-details">
-              <summary>Timestamped segments</summary>
+              <summary>Review and edit timestamped segments</summary>
+              <video
+                id="recording"
+                controls
+                playsinline
+                preload="metadata"
+              ></video>
+              <p id="playbackHint" role="status"></p>
+              <button
+                id="undoEdits"
+                type="button"
+                class="btn-secondary"
+                disabled
+              >
+                Undo all edits
+              </button>
               <div class="segments-list" id="segmentsList"></div>
             </details>
           </section>
@@ -213,6 +231,7 @@
       </div>
     </div>
 
+    <script src="review.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

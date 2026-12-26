@@ -51,6 +51,9 @@ uploadArea.addEventListener('keydown', event => {
 fileInput.addEventListener('change', handleFileSelect);
 transcribeBtn.addEventListener('click', handleTranscribe);
 copyBtn.addEventListener('click', handleCopy);
+document
+  .getElementById('downloadVttBtn')
+  .addEventListener('click', () => handleDownload('vtt'));
 downloadTxtBtn.addEventListener('click', () => handleDownload('txt'));
 downloadSrtBtn.addEventListener('click', () => handleDownload('srt'));
 downloadJsonBtn.addEventListener('click', () => handleDownload('json'));
@@ -113,7 +116,7 @@ function handleFileSelect(event) {
 
   if (file.size > MAX_FILE_SIZE) {
     resetApp(true);
-    showInlineError('File is larger than 500MB. Choose a smaller video.');
+    showInlineError('File is larger than 500MB. Choose a smaller file.');
     return;
   }
 
@@ -186,6 +189,18 @@ function cancelTranscription() {
 }
 
 function displayResults() {
+  if (
+    !transcriptionData.text.trim() &&
+    !transcriptionData.segments?.some(s => s.text.trim())
+  ) {
+    transcriptionData = null;
+    showSection('upload');
+    showInlineError(
+      'No speech detected. Try another language or choose another recording.'
+    );
+    languageSelect.focus();
+    return;
+  }
   showSection('results');
   transcriptionContent.textContent = transcriptionData.text;
   detectedLanguage.textContent = (
@@ -193,27 +208,7 @@ function displayResults() {
   ).toUpperCase();
   videoDuration.textContent = formatDuration(transcriptionData.duration);
   modelUsed.textContent = transcriptionData.model_used;
-  displaySegments(transcriptionData.segments || []);
-}
-
-function displaySegments(segments) {
-  segmentsList.innerHTML = '';
-  segments.forEach(segment => {
-    const segmentDiv = document.createElement('div');
-    segmentDiv.className = 'segment-item';
-
-    const timeDiv = document.createElement('div');
-    timeDiv.className = 'segment-time';
-    timeDiv.textContent = `${formatTimestamp(segment.start)} → ${formatTimestamp(segment.end)}`;
-
-    const textDiv = document.createElement('div');
-    textDiv.className = 'segment-text';
-    textDiv.textContent = segment.text.trim();
-
-    segmentDiv.appendChild(timeDiv);
-    segmentDiv.appendChild(textDiv);
-    segmentsList.appendChild(segmentDiv);
-  });
+  startReview();
 }
 
 async function handleCopy() {
@@ -252,6 +247,14 @@ function handleDownload(format) {
   if (!transcriptionData) return;
   const stem = downloadStem();
 
+  if (format === 'vtt') {
+    triggerDownload(
+      captions(transcriptionData.segments, true),
+      stem + '.vtt',
+      'text/vtt;charset=utf-8'
+    );
+    return;
+  }
   if (format === 'txt') {
     triggerDownload(transcriptionData.text, `${stem}.txt`, 'text/plain');
     return;
@@ -293,6 +296,23 @@ function showError(message) {
 }
 
 function resetApp(clearFile) {
+  if (
+    !undoButton.disabled &&
+    !window.confirm(
+      'Discard your transcript edits? Download a copy first to keep them.'
+    )
+  )
+    return;
+  releaseRecording();
+  for (const el of [
+    transcriptionContent,
+    detectedLanguage,
+    videoDuration,
+    modelUsed,
+    playbackHint,
+  ])
+    el.textContent = '';
+  copyBtn.textContent = 'Copy';
   if (clearFile) {
     selectedFile = null;
     fileInput.value = '';
@@ -303,6 +323,7 @@ function resetApp(clearFile) {
   transcriptionData = null;
   clearInlineError();
   showSection('upload');
+  uploadArea.focus();
 }
 
 function formatDuration(seconds) {

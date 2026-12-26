@@ -58,10 +58,12 @@ def smoke():
             assert (
                 "Unsupported transcription language for the tiny model" in rejected[2]
             )
-            assert rejected[3:] == (None, None, None)
-            text, srt, status, txt_file, srt_file, json_file = client.predict(
+            assert rejected[3:] == (None, None, None, None)
+            text, srt, status, txt_file, srt_file, json_file, vtt_file = client.predict(
                 handle_file(str(CLIP)), "tiny", "Auto-detect", api_name="/process_video"
             )
+            assert Path(vtt_file).name == "sunny.vtt"
+            assert Path(vtt_file).read_text().startswith("WEBVTT\n\n00:00:")
             data = json.loads(Path(json_file).read_text())
             assert "water" in text.lower() and "12s" in status
             assert Path(txt_file).read_text() == data["text"] == text
@@ -91,6 +93,20 @@ def check_idle_expiry():
 
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
+        assert "01:00:00.000 --> 01:00:01.000\n&lt;A&gt; &amp; B" in app.generate_vtt(
+            [{"start": 3599.9999, "end": 3601, "text": "<A> & B"}]
+        )
+        with patch.object(app, "DOWNLOAD_DIR", directory):
+            data = {"text": "Hi", "srt": "", "segments": []}
+            a, b = (app.export_files("café.mp4", data) for _ in range(2))
+            assert a != b and Path(a[0]).name == "café.txt"
+            for file in a + b:
+                os.utime(file, (100, 100))
+        with patch.object(
+            app._model, "transcribe", return_value={"text": " ", "segments": []}
+        ):
+            empty, status = app.transcribe_video(str(CLIP), "tiny", "Auto-detect")
+            assert empty is None and "No speech" in status
         recent = directory / "tmp-export.json"
         recent.write_text("{}")
         os.utime(recent, (100, 100))
@@ -106,7 +122,7 @@ def check_idle_expiry():
                 app.sweep_downloads()
             except StopIteration:
                 pass
-        assert not recent.exists()
+        assert not recent.exists() and not any(Path(f).exists() for f in a + b)
 
 
 if __name__ == "__main__":

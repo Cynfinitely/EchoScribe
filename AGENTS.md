@@ -21,7 +21,7 @@ Shared project knowledge for AI assistants. Commit this file.
 - `package.json` is dev tooling only (hooks, Prettier, commitlint); the app is Python. Node version: `.nvmrc`. Hooks bootstrap nvm through `scripts/ensure-node.sh` so GUI git clients work.
 - Hooks: Husky (`.husky/`). Pre-commit = secret scan (gitleaks) + lint-staged (Prettier on JS/CSS/HTML/JSON/MD/YAML, ruff on Python). Commit-msg = AI attribution check + commitlint. Pre-push = `scripts/pre-push-check.sh`.
 - Python lint: ruff on tracked files (`npm run lint` → `scripts/lint-py.sh`, config `ruff.toml`, pinned in `requirements-dev.txt`).
-- Python dependency audits resolve and check both Linux runtimes, including Whisper. CI fails on incomplete scans and unapproved findings. The Space-only orjson exception expires December 21, 2026.
+- Python dependency audits resolve and check both Linux runtimes, including Whisper. CI fails on incomplete scans and unapproved findings. The Space-only Pillow 13.0.0 exception for CVE-2026-137940 runs through January 2, 2027 UTC.
 - Dependency audit (Node dev tooling): `npm run audit:ci` (`scripts/npm-audit-ci.sh`), never bare `npm audit`. Waivers: `scripts/npm-audit-allowlist.json`.
 - CI: `.github/workflows/pr-checks.yml` runs the same checks as the hooks.
 
