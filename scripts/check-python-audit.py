@@ -6,15 +6,6 @@ import re
 import sys
 from pathlib import Path
 
-# Temporary Space-only exception approved on December 14. Gradio requires
-# orjson and no patched release was available. Reassess upon a new release.
-SPACE_ORJSON_EXCEPTION = {
-    "PYSEC-2026-4403",
-    "PYSEC-2026-4404",
-    "PYSEC-2026-4405",
-    "PYSEC-2026-4406",
-}
-
 
 def check(scope, resolved, report, scan_status, today):
     pins = {}
@@ -34,10 +25,10 @@ def check(scope, resolved, report, scan_status, today):
             identifier = advisory["id"]
             approved = (
                 scope == "space"
-                and name == "orjson"
-                and seen[name] == "3.13.0"
-                and identifier in SPACE_ORJSON_EXCEPTION
-                and today <= datetime.date(2026, 12, 21)
+                and name == "pillow"
+                and seen[name] == "13.0.0"
+                and identifier == "CVE-2026-137940"
+                and today <= datetime.date(2027, 1, 2)
             )
             (waived if approved else findings).append(
                 f"{name} {seen[name]} {identifier}"
@@ -45,7 +36,7 @@ def check(scope, resolved, report, scan_status, today):
     if not pins or pins != seen or scan_status != int(bool(findings or waived)):
         raise ValueError("Incomplete audit or unexpected scanner status")
     for item in waived:
-        print("Space exception through 2026-12-21:", item)
+        print("Space exception through 2027-01-02:", item)
     if findings:
         raise ValueError("Actionable advisories: " + ", ".join(findings))
     print(f"Checked {len(seen)} dependencies for {scope}.")

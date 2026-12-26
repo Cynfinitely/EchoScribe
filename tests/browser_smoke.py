@@ -56,7 +56,7 @@ def test_transcription() -> None:
         expect(page.locator("#detectedLanguage")).to_have_text("EN")
         expect(page.locator("#videoDuration")).to_have_text("12s")
 
-        for fmt in ("Txt", "Srt", "Json"):
+        for fmt in ("Txt", "Srt", "Json", "Vtt"):
             with page.expect_download() as event:
                 page.locator(f"#download{fmt}Btn").click()
             download = event.value
@@ -66,23 +66,71 @@ def test_transcription() -> None:
                 data = json.loads(content)
                 assert data["text"] == transcript and data["duration"] == 12
                 assert data["segments"][-1]["end"] < data["duration"]
+            elif fmt == "Vtt":
+                assert content.startswith("WEBVTT\n\n00:00:") and "water" in content.lower()
+                assert page.evaluate("""async text=>{
+                    const track=document.createElement('track');
+                    const url=URL.createObjectURL(new Blob([text],{type:'text/vtt'}));
+                    track.src=url;
+                    const loaded=new Promise(resolve=>{
+                      track.onload=()=>resolve(track.track.cues[0].text);
+                      track.onerror=()=>resolve('');
+                    });
+                    document.querySelector('#recording').append(track);
+                    track.track.mode='hidden';
+                    const cue=await loaded;
+                    URL.revokeObjectURL(url);
+                    return cue.toLowerCase().includes("water");
+                }""", content)
             elif fmt == "Srt":
                 assert "-->" in content and "water" in content.lower()
             else:
                 assert content == transcript
         assert page.evaluate("formatTimestamp(0.3)") == "00:00.300"
         assert page.evaluate("formatTimestamp(59.9996)") == "01:00.000"
+        page.locator("summary").click()
+        field=page.locator(".segment-item textarea").first
+        corrected="Café & <A>\nsecond line"
+        field.fill(corrected)
+        expect(page.locator("#transcriptionContent")).to_contain_text("Café & <A>")
+        assert page.evaluate("transcriptionData.srt.includes('second line')")
+        assert page.evaluate("captions(transcriptionData.segments,true).includes('&amp; &lt;A&gt;')")
+        assert page.evaluate("cueTime(3599.9999,true)")=="01:00:00.000"
+        page.once("dialog",lambda dialog:dialog.dismiss())
+        page.locator("#newTranscriptionBtn").click()
+        expect(field).to_have_value(corrected)
+        page.locator("#undoEdits").click()
+        expect(page.locator("#transcriptionContent")).to_have_text(transcript)
         with tempfile.TemporaryDirectory() as work:
             audio = Path(work) / "sunny.mp3"
             subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(CLIP), str(audio)], check=True)
             page.locator("#newTranscriptionBtn").click()
+            expect(page.locator("#uploadArea")).to_be_focused()
+            for selector in ("#segmentsList","#transcriptionContent","#detectedLanguage","#modelUsed","#videoDuration"):
+                expect(page.locator(selector)).to_be_empty()
+            assert not page.locator("#recording").get_attribute("src")
             file_input.set_input_files(audio)
             submit.click()
             expect(page.locator("#resultsSection")).to_be_visible(timeout=300_000)
             expect(page.locator("#transcriptionContent")).to_contain_text("water")
+            page.locator("summary").click()
+            page.locator(".segment-time").first.press("Enter")
+            page.wait_for_function("document.querySelector('#recording').currentTime > 0", timeout=10000)
+            expect(page.locator(".playing").first).to_be_visible()
+            page.locator("#newTranscriptionBtn").click()
+            file_input.set_input_files(audio)
+            page.route("**/transcribe",lambda r:r.fulfill(json={"text":"","segments":[]}))
+            submit.click()
+            expect(page.locator("#inlineError")).to_contain_text("No speech")
+            expect(page.locator("#resultsSection")).to_be_hidden()
+            page.unroute("**/transcribe")
+            page.route("**/transcribe",lambda r:r.fulfill(status=400,json={"detail":"Invalid file"}))
+            submit.click()
+            expect(page.locator("#errorSection")).to_be_visible()
+            expect(page.locator("#transcriptionContent")).to_be_empty()
         browser.close()
 
 
 if __name__ == "__main__":
     test_transcription()
-    print("Browser transcription and all three downloads passed.")
+    print("Browser transcription and all four downloads passed.")

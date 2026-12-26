@@ -5,10 +5,12 @@ Hugging Face Spaces Deployment (Gradio UI)
 Standalone: it does not import backend/. Deploy guide: DEPLOY_FREE.md.
 """
 
+import html
 import json
 import logging
 import math
 import os
+import re
 import stat
 import tempfile
 import time
@@ -60,7 +62,7 @@ MEDIA_TYPES = [
     ".ogg",
 ]
 
-# Gradio keeps uploads and the TXT/SRT downloads in its cache. Every 15 minutes,
+# Gradio keeps uploads and the transcript downloads in its cache. Every 15 minutes,
 # delete cached files older than an hour so nothing outlives a session.
 CACHE_SWEEP_SECONDS = 15 * 60
 CACHE_MAX_AGE_SECONDS = 60 * 60
@@ -71,8 +73,22 @@ DOWNLOAD_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 def expire_downloads(directory: Path, now: float) -> None:
     for path in directory.glob("tmp*"):
         try:
-            if (
-                path.suffix in {".txt", ".srt", ".json"}
+            if path.is_symlink():
+                continue
+            if path.is_dir():
+                for file in path.iterdir():
+                    if (
+                        file.suffix in {".txt", ".srt", ".json", ".vtt"}
+                        and file.lstat().st_mtime <= now - CACHE_MAX_AGE_SECONDS
+                    ):
+                        file.unlink(missing_ok=True)
+                if (
+                    not any(path.iterdir())
+                    and path.stat().st_mtime <= now - CACHE_MAX_AGE_SECONDS
+                ):
+                    path.rmdir()
+            elif (
+                path.suffix in {".txt", ".srt", ".json", ".vtt"}
                 and path.stat().st_mtime <= now - CACHE_MAX_AGE_SECONDS
             ):
                 path.unlink(missing_ok=True)
@@ -203,6 +219,11 @@ def transcribe_video(video_path: str | None, model_choice: str, language: str):
 
     text = result["text"].strip()
     segments = result.get("segments", [])
+    if not text and not any(seg["text"].strip() for seg in segments):
+        return (
+            None,
+            "No speech detected. Try a different language or upload another recording.",
+        )
     detected_lang = result.get("language", "unknown")
     hours, remainder = divmod(int(duration), 3600)
     minutes, seconds = divmod(remainder, 60)
@@ -223,13 +244,35 @@ def transcribe_video(video_path: str | None, model_choice: str, language: str):
     }, status
 
 
-def save_download(content: str, suffix: str) -> str | None:
-    """Stage an export for Gradio; the idle sweeper expires the source copy."""
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=suffix, dir=DOWNLOAD_DIR, delete=False, encoding="utf-8"
-    ) as f:
-        f.write(content)
-        return f.name
+def generate_vtt(segments):
+    cues = ["WEBVTT"]
+    for segment in segments:
+        start, end = (
+            format_timestamp(segment[key]).replace(",", ".") for key in ("start", "end")
+        )
+        text = html.escape(segment["text"].strip(), quote=False)
+        if text:
+            cues.append(
+                f"{start} --> {end}\n"
+                + "\n".join(line for line in text.splitlines() if line.strip())
+            )
+    return "\n\n".join(cues) + "\n"
+
+
+def export_files(video, data):
+    directory = Path(tempfile.mkdtemp(dir=DOWNLOAD_DIR))
+    stem = re.sub(r"[^\w .-]", "_", Path(video).stem).strip(". ")[:55] or "transcript"
+    files = []
+    for extension, content in (
+        ("txt", data["text"]),
+        ("srt", data["srt"]),
+        ("json", json.dumps(data, ensure_ascii=False)),
+        ("vtt", generate_vtt(data["segments"])),
+    ):
+        path = directory / f"{stem}.{extension}"
+        path.write_text(content, encoding="utf-8")
+        files.append(str(path))
+    return files
 
 
 # Gradio Interface
@@ -301,6 +344,9 @@ with gr.Blocks(
             )
             srt_download = gr.File(label="Download SRT")
 
+        with gr.TabItem("WebVTT"):
+            vtt_download = gr.File(label="Download WebVTT")
+
         with gr.TabItem("JSON"):
             json_download = gr.File(label="Download JSON")
 
@@ -320,27 +366,30 @@ with gr.Blocks(
     def process_video(video, model_choice, language):
         data, status = transcribe_video(video, model_choice, language)
         if data is None:
-            return "", "", status, None, None, None
-        return (
-            data["text"],
-            data["srt"],
-            status,
-            save_download(data["text"], ".txt"),
-            save_download(data["srt"], ".srt"),
-            save_download(json.dumps(data, ensure_ascii=False), ".json"),
-        )
+            return "", "", status, None, None, None, None
+        return data["text"], data["srt"], status, *export_files(video, data)
 
-    transcribe_btn.click(
+    outputs = [
+        text_output,
+        srt_output,
+        status_output,
+        txt_download,
+        srt_download,
+        json_download,
+        vtt_download,
+    ]
+    job = transcribe_btn.click(
         fn=process_video,
         inputs=[video_input, model_dropdown, language_dropdown],
-        outputs=[
-            text_output,
-            srt_output,
-            status_output,
-            txt_download,
-            srt_download,
-            json_download,
-        ],
+        outputs=outputs,
+    )
+    video_input.change(
+        lambda: ("", "", "", None, None, None, None),
+        outputs=outputs,
+        cancels=[job],
+        queue=False,
+        api_visibility="private",
+        trigger_mode="always_last",
     )
 
 

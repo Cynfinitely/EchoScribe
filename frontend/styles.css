@@ -572,3 +572,34 @@ footer p + p {
   background: var(--line);
   border-radius: 4px;
 }
+
+#recording {
+  width: 100%;
+  max-height: 320px;
+  margin-top: 1rem;
+  border-radius: 8px;
+}
+#playbackHint {
+  margin: 0.75rem 0;
+  color: var(--ink-muted);
+}
+.segment-item.playing {
+  background: var(--accent-soft);
+}
+.segment-time {
+  cursor: pointer;
+  padding: 0.4rem;
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+}
+.segment-item textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 0.6rem;
+  color: var(--ink);
+  background: var(--paper-raised);
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
